@@ -38,8 +38,11 @@ const App = () => {
     y: 0,
   });
 
+  const isDraggingRef = useRef(false);
+  const motionEpochRef = useRef(0);
+
   const position = useRef(
-    new Animated.ValueXY()
+    new Animated.ValueXY({ x: 0, y: 0 })
   ).current;
 
   const ringAnim = useRef(new Animated.Value(0)).current;
@@ -50,6 +53,27 @@ const App = () => {
   );
 
   const DOUBLE_TAP_DELAY = 260;
+  const TAP_THRESHOLD = 20;
+
+  const syncPositionFromNative = (epoch: number) => {
+    position.x.stopAnimation(x => {
+      if (motionEpochRef.current !== epoch || isDraggingRef.current) {
+        return;
+      }
+
+      currentPosition.current.x = x;
+      dragStart.current.x = x;
+    });
+
+    position.y.stopAnimation(y => {
+      if (motionEpochRef.current !== epoch || isDraggingRef.current) {
+        return;
+      }
+
+      currentPosition.current.y = y;
+      dragStart.current.y = y;
+    });
+  };
 
   const showTapFeedback = (x: number, y: number, kind: 'move' | 'attack') => {
     feedbackCounter.current += 1;
@@ -88,12 +112,11 @@ const App = () => {
       Math.min(height / 2 - 80, tapY - height / 2)
     );
 
-    currentPosition.current = {
-      x: targetX,
-      y: targetY,
-    };
+    motionEpochRef.current += 1;
+    const epoch = motionEpochRef.current;
 
-    position.stopAnimation();
+    position.x.stopAnimation();
+    position.y.stopAnimation();
 
     showTapFeedback(tapX, tapY, 'move');
 
@@ -105,7 +128,14 @@ const App = () => {
       friction: 7,
       tension: 40,
       useNativeDriver: true,
-    }).start();
+    }).start(({ finished }) => {
+      if (finished && motionEpochRef.current === epoch) {
+        currentPosition.current = {
+          x: targetX,
+          y: targetY,
+        };
+      }
+    });
   };
 
   // Double tap attack
@@ -157,46 +187,77 @@ const App = () => {
       onMoveShouldSetPanResponder: () => true,
 
       onPanResponderGrant: () => {
-        position.stopAnimation(value => {
-          currentPosition.current = {
-            x: value.x,
-            y: value.y,
-          };
+        isDraggingRef.current = false;
+        motionEpochRef.current += 1;
+        const epoch = motionEpochRef.current;
 
-          dragStart.current = {
-            ...currentPosition.current,
-          };
+        dragStart.current = {
+          ...currentPosition.current,
+        };
 
-          position.extractOffset();
-        });
+        syncPositionFromNative(epoch);
       },
 
       onPanResponderMove: (_, gesture) => {
+        if (!isDraggingRef.current) {
+          if (
+            Math.abs(gesture.dx) < TAP_THRESHOLD &&
+            Math.abs(gesture.dy) < TAP_THRESHOLD
+          ) {
+            return;
+          }
+
+          isDraggingRef.current = true;
+          motionEpochRef.current += 1;
+
+          if (tapTimeout.current !== null) {
+            clearTimeout(tapTimeout.current);
+            tapTimeout.current = null;
+          }
+        }
+
+        const nextX = dragStart.current.x + gesture.dx;
+        const nextY = dragStart.current.y + gesture.dy;
+
+        currentPosition.current = {
+          x: nextX,
+          y: nextY,
+        };
+
         position.setValue({
-          x: gesture.dx,
-          y: gesture.dy,
+          x: nextX,
+          y: nextY,
         });
       },
 
-      onPanResponderRelease: (_, gesture) => {
-        position.flattenOffset();
-
+      onPanResponderRelease: (event, gesture) => {
         const isTap =
-          Math.abs(gesture.dx) < 20 &&
-          Math.abs(gesture.dy) < 20;
+          Math.abs(gesture.dx) < TAP_THRESHOLD &&
+          Math.abs(gesture.dy) < TAP_THRESHOLD;
 
         if (!isTap) {
+          const finalX = dragStart.current.x + gesture.dx;
+          const finalY = dragStart.current.y + gesture.dy;
+
+          isDraggingRef.current = false;
           currentPosition.current = {
-            x: dragStart.current.x + gesture.dx,
-            y: dragStart.current.y + gesture.dy,
+            x: finalX,
+            y: finalY,
           };
+          position.setValue({
+            x: finalX,
+            y: finalY,
+          });
 
           return;
         }
 
-        // Use the original local touch coordinates
-        const tapX = gesture.x0 + gesture.dx;
-        const tapY = gesture.y0 + gesture.dy;
+        isDraggingRef.current = false;
+
+        const tapX =
+          event.nativeEvent.locationX ?? gesture.x0 + gesture.dx;
+        const tapY =
+          event.nativeEvent.locationY ?? gesture.y0 + gesture.dy;
 
         if (tapTimeout.current !== null) {
           clearTimeout(tapTimeout.current);
@@ -213,18 +274,30 @@ const App = () => {
       },
 
       onPanResponderTerminate: () => {
-        position.flattenOffset();
+        isDraggingRef.current = false;
+        motionEpochRef.current += 1;
+        syncPositionFromNative(motionEpochRef.current);
       },
     })
   ).current;
 
   useEffect(() => {
+    const listenerId = position.addListener(value => {
+      if (!isDraggingRef.current) {
+        currentPosition.current = {
+          x: value.x,
+          y: value.y,
+        };
+      }
+    });
+
     return () => {
+      position.removeListener(listenerId);
       if (tapTimeout.current !== null) {
         clearTimeout(tapTimeout.current);
       }
     };
-  }, []);
+  }, [position]);
 
   const ringScale = ringAnim.interpolate({
     inputRange: [0, 1],
