@@ -39,6 +39,7 @@ const App = () => {
   });
 
   const isDraggingRef = useRef(false);
+  const isSpringRunningRef = useRef(false);
   const motionEpochRef = useRef(0);
 
   const position = useRef(
@@ -56,6 +57,12 @@ const App = () => {
   const TAP_THRESHOLD = 20;
 
   const syncPositionFromNative = (epoch: number) => {
+    if (!isSpringRunningRef.current) {
+      return;
+    }
+
+    isSpringRunningRef.current = false;
+
     position.x.stopAnimation(x => {
       if (motionEpochRef.current !== epoch || isDraggingRef.current) {
         return;
@@ -115,6 +122,7 @@ const App = () => {
     motionEpochRef.current += 1;
     const epoch = motionEpochRef.current;
 
+    isSpringRunningRef.current = true;
     position.x.stopAnimation();
     position.y.stopAnimation();
 
@@ -129,11 +137,14 @@ const App = () => {
       tension: 40,
       useNativeDriver: true,
     }).start(({ finished }) => {
-      if (finished && motionEpochRef.current === epoch) {
-        currentPosition.current = {
-          x: targetX,
-          y: targetY,
-        };
+      if (motionEpochRef.current === epoch) {
+        isSpringRunningRef.current = false;
+        if (finished) {
+          currentPosition.current = {
+            x: targetX,
+            y: targetY,
+          };
+        }
       }
     });
   };
@@ -320,7 +331,6 @@ const App = () => {
           height,
         };
       }}
-      {...panResponder.panHandlers}
     >
       <StatusBar barStyle="light-content" />
 
@@ -369,21 +379,26 @@ const App = () => {
         />
       </Animated.View>
 
-      <SafeAreaView
-        pointerEvents="none"
-        style={[StyleSheet.absoluteFill, styles.hudOverlay]}
-      >
-        <View style={styles.headerBadge}>
-          <View style={styles.statusDot} />
-          <Text style={styles.headerTitle}>SCORPION</Text>
-        </View>
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <SafeAreaView pointerEvents="none" style={styles.hudOverlay}>
+          <View style={styles.headerBadge}>
+            <View style={styles.statusDot} />
+            <Text style={styles.headerTitle}>SCORPION</Text>
+          </View>
 
-        <View style={styles.hintPill}>
-          <Text style={styles.hintText}>
-            Tap to move  •  Drag  •  Double-tap to strike
-          </Text>
-        </View>
-      </SafeAreaView>
+          <View style={styles.hintPill}>
+            <Text style={styles.hintText}>
+              Tap to move  •  Drag  •  Double-tap to strike
+            </Text>
+          </View>
+        </SafeAreaView>
+      </View>
+
+      <View
+        collapsable={false}
+        style={StyleSheet.absoluteFill}
+        {...panResponder.panHandlers}
+      />
     </View>
   );
 };
@@ -469,6 +484,7 @@ const styles = StyleSheet.create({
   },
 
   hudOverlay: {
+    flex: 1,
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 14,
